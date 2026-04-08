@@ -220,71 +220,127 @@ async def handle_chat_stream(request: web.Request) -> web.Response:
 
     async def event_generator():
         """Generate SSE events from agent execution."""
+        # Queue to capture thinking progress from agent
+        progress_queue = asyncio.Queue()
+
+        async def on_progress(content: str, **kwargs):
+            """Callback to capture agent's thinking progress.
+
+            Args:
+                content: The thinking/progress content
+                **kwargs: Additional args like tool_hint (ignored for now)
+            """
+            await progress_queue.put(content)
+
+        # Run agent in background task
+        agent_task = None
+        response_text = None
+
         try:
             async with session_lock:
-                # Emit thinking event
-                yield create_event('thinking', {
-                    'content': 'Processing your request...'
-                })
-
-                # Execute agent with timeout
-                try:
-                    response = await asyncio.wait_for(
+                # Start agent execution in background
+                agent_task = asyncio.create_task(
+                    asyncio.wait_for(
                         agent_loop.process_direct(
                             content=message,
                             session_key=session_key,
                             channel="api",
                             chat_id=API_CHAT_ID,
+                            on_progress=on_progress,  # Wire up callback!
                         ),
                         timeout=timeout_s,
                     )
-                    response_text = _response_text(response)
+                )
 
-                    # Handle empty response with retry
-                    if not response_text or not response_text.strip():
-                        logger.warning("Empty response for session {}, retrying", session_key)
-                        retry_response = await asyncio.wait_for(
+                # Emit thinking events as they come from the agent
+                while not agent_task.done():
+                    try:
+                        # Check for progress updates
+                        thinking_content = await asyncio.wait_for(
+                            progress_queue.get(),
+                            timeout=0.1
+                        )
+                        # Emit actual thinking content
+                        yield create_event('thinking', {
+                            'content': thinking_content
+                        })
+                    except asyncio.TimeoutError:
+                        # No progress update yet, continue waiting
+                        continue
+
+                # Get the final response
+                try:
+                    response = agent_task.result()
+                    response_text = _response_text(response)
+                except Exception as e:
+                    # If agent task failed, log and handle
+                    logger.exception("Agent task failed for session {}", session_key)
+                    raise
+
+                # Handle empty response with retry
+                if not response_text or not response_text.strip():
+                    logger.warning("Empty response for session {}, retrying", session_key)
+
+                    # Retry with fresh progress queue
+                    progress_queue = asyncio.Queue()
+
+                    async def on_progress_retry(content: str, **kwargs):
+                        await progress_queue.put(content)
+
+                    retry_task = asyncio.create_task(
+                        asyncio.wait_for(
                             agent_loop.process_direct(
                                 content=message,
                                 session_key=session_key,
                                 channel="api",
                                 chat_id=API_CHAT_ID,
+                                on_progress=on_progress_retry,
                             ),
                             timeout=timeout_s,
                         )
-                        response_text = _response_text(retry_response)
+                    )
 
-                    if not response_text or not response_text.strip():
-                        logger.warning("Empty response after retry, using fallback")
-                        response_text = EMPTY_FINAL_RESPONSE_MESSAGE
+                    # Emit thinking events during retry
+                    while not retry_task.done():
+                        try:
+                            thinking_content = await asyncio.wait_for(
+                                progress_queue.get(),
+                                timeout=0.1
+                            )
+                            yield create_event('thinking', {
+                                'content': thinking_content
+                            })
+                        except asyncio.TimeoutError:
+                            continue
 
-                    # Emit response event
-                    yield create_event('response', {
-                        'content': response_text,
-                        'memory_context': context  # Pass through the context
-                    })
+                    retry_response = retry_task.result()
+                    response_text = _response_text(retry_response)
 
-                except asyncio.TimeoutError:
-                    yield create_event('error', {
-                        'message': f"Request timed out after {timeout_s}s"
-                    })
-                    return
+                if not response_text or not response_text.strip():
+                    logger.warning("Empty response after retry, using fallback")
+                    response_text = EMPTY_FINAL_RESPONSE_MESSAGE
 
-                except Exception as e:
-                    logger.exception("Error processing request for session {}", session_key)
-                    yield create_event('error', {
-                        'message': str(e)
-                    })
-                    return
+                # Emit response event
+                yield create_event('response', {
+                    'content': response_text,
+                    'memory_context': context  # Pass through the context
+                })
 
-            # Emit done event
-            yield create_event('done', {})
+        except asyncio.TimeoutError:
+            yield create_event('error', {
+                'message': f"Request timed out after {timeout_s}s"
+            })
+            return
 
         except Exception as e:
-            logger.exception("Unexpected error in SSE stream")
+            logger.exception("Error processing request for session {}", session_key)
             yield create_event('error', {
-                'message': 'Internal server error'
+                'message': str(e)
             })
+            return
+
+        # Emit done event
+        yield create_event('done', {})
 
     return await sse_response(event_generator())
 

@@ -8,9 +8,6 @@ import { useAgentRunner } from './hooks/useAgentRunner';
 function App() {
   const { steps, memories, tools, isRunning, currentGoal, goalTimestamp, run, reset } = useAgentRunner();
   const [showToolCallResult, setShowToolCallResult] = useState(true);
-  const totalUsage = tools.reduce((sum, t) => sum + t.usageCount, 0);
-  const activeTools = tools.filter(t => t.status === 'active').length;
-  const completedSteps = steps.filter(s => s.status === 'complete').length;
 
   return (
     <div className="h-screen flex flex-col bg-surface overflow-hidden">
@@ -31,13 +28,6 @@ function App() {
                 <span className="text-accent">Agent Running</span>
               </div>
             )}
-            <div className="flex items-center gap-3 bg-surface-overlay px-3 py-1.5 rounded-lg border border-border-subtle">
-              <span>Steps: <span className="text-text-primary font-medium">{completedSteps}/{steps.length}</span></span>
-              <span className="text-border-subtle">|</span>
-              <span>Tools: <span className="text-text-primary font-medium">{activeTools} active</span></span>
-              <span className="text-border-subtle">|</span>
-              <span>Calls: <span className="text-text-primary font-medium">{totalUsage}</span></span>
-            </div>
           </div>
         </div>
       </header>

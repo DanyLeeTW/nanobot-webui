@@ -114,23 +114,29 @@ export function useAgentRunner() {
 
             // Extract tool usage from thinking steps
             if (step.type === 'thinking' && step.content) {
+              const content = step.content.toLowerCase();
+
+              // Tool detection patterns - match actual tool usage
               const toolPatterns = [
-                { pattern: /read_file|reading file|read the file/i, tool: 'read_file' },
-                { pattern: /write_file|writing to file|write the file/i, tool: 'write_file' },
-                { pattern: /edit_file|editing file|edit the file/i, tool: 'edit_file' },
-                { pattern: /exec|executing command|run command|bash command/i, tool: 'exec' },
-                { pattern: /web_search|searching web|search the web/i, tool: 'web_search' },
-                { pattern: /search_memory|searching memory|memory search/i, tool: 'search_memory' },
-                { pattern: /schedule|scheduling task|create schedule/i, tool: 'schedule' },
-                { pattern: /create_tool|creating tool|build tool/i, tool: 'create_tool' },
-                { pattern: /self_check|running diagnostics|health check/i, tool: 'self_check' },
-                { pattern: /send_message|sending message|send notification/i, tool: 'send_message' },
-                { pattern: /python|executing python|python code/i, tool: 'python' },
-                { pattern: /bash|bash command|shell command/i, tool: 'bash' },
+                { patterns: ['read_file', 'reading file', 'read the file', 'cat ', 'less ', 'head ', 'tail ', 'read ', 'read\n'], tool: 'read_file' },
+                { patterns: ['write_file', 'writing to file', 'write the file', 'write '], tool: 'write_file' },
+                { patterns: ['edit_file', 'editing file', 'edit the file', 'edit '], tool: 'edit_file' },
+                { patterns: ['exec', 'executing command', 'run command', 'bash', 'ls ', 'ls\n', 'cd ', 'mkdir ', 'rm ', 'cp ', 'mv ', 'glob '], tool: 'exec' },
+                { patterns: ['web_search', 'searching web', 'search the web', 'search for', 'web search'], tool: 'web_search' },
+                { patterns: ['search_memory', 'searching memory', 'memory search'], tool: 'search_memory' },
+                { patterns: ['schedule', 'scheduling task', 'create schedule'], tool: 'schedule' },
+                { patterns: ['create_tool', 'creating tool', 'build tool'], tool: 'create_tool' },
+                { patterns: ['self_check', 'running diagnostics', 'health check'], tool: 'self_check' },
+                { patterns: ['send_message', 'sending message', 'send notification'], tool: 'send_message' },
+                { patterns: ['python', 'python script', '.py', 'python\n'], tool: 'python' },
               ];
 
-              for (const { pattern, tool } of toolPatterns) {
-                if (pattern.test(step.content)) {
+              for (const { patterns, tool } of toolPatterns) {
+                const matched = patterns.some(pattern => content.includes(pattern.toLowerCase()));
+
+                if (matched) {
+                  console.log(`[Tool Detection] Detected ${tool} from: "${step.content}"`);
+
                   setTools(prev => prev.map(t =>
                     t.name === tool
                       ? { ...t, status: 'active', usageCount: t.usageCount + 1 }
@@ -144,7 +150,7 @@ export function useAgentRunner() {
                         ? { ...t, status: 'idle' }
                         : t
                     ));
-                  }, 1500);
+                  }, 2000);
 
                   break;
                 }
