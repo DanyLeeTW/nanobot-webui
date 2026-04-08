@@ -1,12 +1,14 @@
 """OpenAI-compatible HTTP API server for a fixed nanobot session.
 
 Provides /v1/chat/completions and /v1/models endpoints.
+Also provides /api/chat/stream for SSE streaming (frontend integration).
 All requests route to a single persistent API session.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 from typing import Any
@@ -14,6 +16,8 @@ from typing import Any
 from aiohttp import web
 from loguru import logger
 
+from nanobot.api.sse import create_event, sse_response
+from nanobot.api.tools import handle_tools
 from nanobot.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
 
 API_SESSION_KEY = "api:default"
@@ -171,6 +175,120 @@ async def handle_health(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok"})
 
 
+async def handle_chat_stream(request: web.Request) -> web.Response:
+    """POST /api/chat/stream - SSE streaming endpoint for frontend integration.
+
+    Request body:
+        {
+            "message": str,
+            "context": str (optional),
+            "session_id": str (optional)
+        }
+
+    SSE Events emitted:
+        - thinking: Agent is processing
+        - tool_start: Tool execution started
+        - tool_end: Tool execution completed
+        - response: Final response ready
+        - error: Error occurred
+        - done: Stream completed
+    """
+    try:
+        body = await request.json()
+        message = body.get('message', '')
+        context = body.get('context', '')
+        session_id = body.get('session_id', 'default')
+    except Exception:
+        return web.json_response(
+            {"error": {"message": "Invalid JSON body", "type": "invalid_request_error"}},
+            status=400
+        )
+
+    if not message:
+        return web.json_response(
+            {"error": {"message": "message field is required", "type": "invalid_request_error"}},
+            status=400
+        )
+
+    agent_loop = request.app["agent_loop"]
+    timeout_s: float = request.app.get("request_timeout", 120.0)
+    session_key = f"api:{session_id}"
+    session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
+    session_lock = session_locks.setdefault(session_key, asyncio.Lock())
+
+    logger.info("SSE stream request session_key={} message={}", session_key, message[:80])
+
+    async def event_generator():
+        """Generate SSE events from agent execution."""
+        try:
+            async with session_lock:
+                # Emit thinking event
+                yield create_event('thinking', {
+                    'content': 'Processing your request...'
+                })
+
+                # Execute agent with timeout
+                try:
+                    response = await asyncio.wait_for(
+                        agent_loop.process_direct(
+                            content=message,
+                            session_key=session_key,
+                            channel="api",
+                            chat_id=API_CHAT_ID,
+                        ),
+                        timeout=timeout_s,
+                    )
+                    response_text = _response_text(response)
+
+                    # Handle empty response with retry
+                    if not response_text or not response_text.strip():
+                        logger.warning("Empty response for session {}, retrying", session_key)
+                        retry_response = await asyncio.wait_for(
+                            agent_loop.process_direct(
+                                content=message,
+                                session_key=session_key,
+                                channel="api",
+                                chat_id=API_CHAT_ID,
+                            ),
+                            timeout=timeout_s,
+                        )
+                        response_text = _response_text(retry_response)
+
+                    if not response_text or not response_text.strip():
+                        logger.warning("Empty response after retry, using fallback")
+                        response_text = EMPTY_FINAL_RESPONSE_MESSAGE
+
+                    # Emit response event
+                    yield create_event('response', {
+                        'content': response_text,
+                        'memory_context': context  # Pass through the context
+                    })
+
+                except asyncio.TimeoutError:
+                    yield create_event('error', {
+                        'message': f"Request timed out after {timeout_s}s"
+                    })
+                    return
+
+                except Exception as e:
+                    logger.exception("Error processing request for session {}", session_key)
+                    yield create_event('error', {
+                        'message': str(e)
+                    })
+                    return
+
+            # Emit done event
+            yield create_event('done', {})
+
+        except Exception as e:
+            logger.exception("Unexpected error in SSE stream")
+            yield create_event('error', {
+                'message': 'Internal server error'
+            })
+
+    return await sse_response(event_generator())
+
+
 # ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
@@ -189,7 +307,17 @@ def create_app(agent_loop, model_name: str = "nanobot", request_timeout: float =
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
 
+    # OpenAI-compatible endpoints
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
+
+    # Frontend streaming endpoint
+    app.router.add_post("/api/chat/stream", handle_chat_stream)
+
+    # Tools endpoint
+    app.router.add_get("/api/tools", handle_tools)
+
+    # Health check
     app.router.add_get("/health", handle_health)
+
     return app
