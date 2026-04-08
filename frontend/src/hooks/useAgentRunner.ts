@@ -121,12 +121,11 @@ export function useAgentRunner() {
                 { patterns: ['read_file', 'reading file', 'read the file', 'cat ', 'less ', 'head ', 'tail ', 'read ', 'read\n'], tool: 'read_file' },
                 { patterns: ['write_file', 'writing to file', 'write the file', 'write '], tool: 'write_file' },
                 { patterns: ['edit_file', 'editing file', 'edit the file', 'edit '], tool: 'edit_file' },
-                { patterns: ['exec', 'executing command', 'run command', 'bash', 'ls ', 'ls\n', 'cd ', 'mkdir ', 'rm ', 'cp ', 'mv ', 'glob '], tool: 'exec' },
+                { patterns: ['exec', 'executing command', 'run command', 'bash', 'ls ', 'ls\n', 'cd ', 'mkdir ', 'rm ', 'cp ', 'mv ', 'glob ', '$ '], tool: 'exec' },
                 { patterns: ['web_search', 'searching web', 'search the web', 'search for', 'web search'], tool: 'web_search' },
                 { patterns: ['search_memory', 'searching memory', 'memory search'], tool: 'search_memory' },
                 { patterns: ['schedule', 'scheduling task', 'create schedule'], tool: 'schedule' },
                 { patterns: ['create_tool', 'creating tool', 'build tool'], tool: 'create_tool' },
-                { patterns: ['self_check', 'running diagnostics', 'health check'], tool: 'self_check' },
                 { patterns: ['send_message', 'sending message', 'send notification'], tool: 'send_message' },
                 { patterns: ['python', 'python script', '.py', 'python\n'], tool: 'python' },
               ];

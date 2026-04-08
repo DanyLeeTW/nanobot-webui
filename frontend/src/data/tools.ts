@@ -12,7 +12,6 @@ export const defaultTools: Tool[] = [
   { name: 'search_memory', icon: '🧠', description: 'Semantic search over vector memory', usageCount: 0, status: 'idle' },
   { name: 'schedule', icon: '📅', description: 'Create a scheduled task (cron or one-shot)', usageCount: 0, status: 'idle' },
   { name: 'create_tool', icon: '🔧', description: 'Create a new runtime Python tool', usageCount: 0, status: 'idle' },
-  { name: 'self_check', icon: '🩺', description: 'Run system diagnostics and health check', usageCount: 0, status: 'idle' },
   { name: 'send_message', icon: '💬', description: 'Send a notification message', usageCount: 0, status: 'idle' },
 ];
 

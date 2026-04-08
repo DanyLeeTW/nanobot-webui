@@ -69,13 +69,6 @@ async def handle_tools(request: web.Request) -> web.Response:
             "status": "idle"
         },
         {
-            "name": "self_check",
-            "icon": "🩺",
-            "description": "Run system diagnostics and health check",
-            "usageCount": 0,
-            "status": "idle"
-        },
-        {
             "name": "send_message",
             "icon": "💬",
             "description": "Send a notification message",
